@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Drill Dash: Ultra Graphics</title>
+    <style>
+        body { margin: 0; background: #0b0702; color: white; font-family: 'Arial Black', sans-serif; overflow: hidden; }
+        canvas { display: block; z-index: 1; position: absolute; }
+        #ui-layer { position: absolute; inset: 0; z-index: 10; pointer-events: none; }
+        .menu { position: absolute; inset: 0; background: radial-gradient(circle, #2b1a0a 0%, #0b0702 100%); display: flex; flex-direction: column; justify-content: center; align-items: center; pointer-events: all; }
+        .hud { padding: 12px 25px; display: flex; justify-content: space-between; font-size: 16px; background: rgba(0,0,0,0.92); border-bottom: 3px solid #ffaa00; pointer-events: none; width: 100%; box-sizing: border-box; }
+        .btn { padding: 14px 30px; font-size: 18px; cursor: pointer; background: #8b4513; border: 3px solid #ffaa00; color: white; margin: 8px; font-weight: bold; pointer-events: all; transition: 0.1s; text-transform: uppercase; box-shadow: 0 4px 0 #4a250a; }
+        .btn:hover { background: #ffaa00; color: black; transform: scale(1.05); }
+        .hidden { display: none !important; }
+        #announcer { position: absolute; top: 35%; width: 100%; text-align: center; font-size: 80px; font-weight: 900; opacity: 0; pointer-events: none; z-index: 20; text-shadow: 0 0 20px #ffaa00; }
+        input { padding: 10px; font-size: 20px; text-align: center; border: 3px solid #ffaa00; background: #000; color: #fff; margin: 10px; pointer-events: all; }
+    </style>
+</head>
+<body>
+    <div id="announcer">GOAL!!</div>
+    <canvas id="game"></canvas>
+    
+    <div id="ui-layer">
+        <div id="hud" class="hud hidden">
+            <div>CASH: $<span id="coin-val">500</span> | BLAST: <span id="abil-text" style="color:#0ff;">READY</span></div>
+            <div id="score-val" style="font-size: 32px; font-weight: 900;">0 - 0</div>
+            <div>ROOM: <span id="room-id" style="color:#ffaa00;">#----</span></div>
+        </div>
+
+        <div id="main-menu" class="menu">
+            <h1 style="font-size: 80px; color: #ffaa00; margin: 0; text-shadow: 4px 4px #000;">DRILL DASH</h1>
+            <button class="btn" onclick="openMenu('lobby-select')">MULTIPLAYER LOBBY</button>
+            <button class="btn" onclick="startGame('CASUAL')">CASUAL BOTS</button>
+            <button class="btn" onclick="openMenu('shop-menu')">CASINO & SKINS</button>
+        </div>
+
+        <div id="lobby-select" class="menu hidden">
+            <h2>LOBBY CODES</h2>
+            <button class="btn" onclick="hostRoom()">HOST ROOM</button>
+            <div>
+                <input type="text" id="join-code" placeholder="4-DIGIT CODE">
+                <button class="btn" onclick="joinRoom()">JOIN</button>
+            </div>
+            <button class="btn" style="background:#444;" onclick="openMenu('main-menu')">BACK</button>
+        </div>
+
+        <div id="shop-menu" class="menu hidden">
+            <h2 style="font-size: 40px; color: #ffaa00;">SKIN CASINO</h2>
+            <div id="roll-window" style="height: 100px; width: 350px; background: #000; border: 4px solid #ffaa00; display: flex; align-items: center; justify-content: center; font-size: 22px; margin-bottom: 20px;">$150 PER SPIN</div>
+            <button class="btn" id="roll-btn">GAMBLE</button>
+            <button class="btn" style="background:#444;" onclick="openMenu('main-menu')">BACK</button>
+        </div>
+    </div>
+
+<script>
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+let w, h;
+const resize = () => { w = canvas.width = window.innerWidth; h = canvas.height = window.innerHeight; };
+window.onresize = resize; resize();
+
+let coins = 500, scoreB = 0, scoreR = 0, active = false, canScore = true;
+let pColor = '#00d2ff', goalEffect = '#ffffff', abilCooldown = 0, spiralTimer = 0;
+let rocks = [], parts = [], shocks = [], ballTrail = [], keys = {}, mouse = {x:0, y:0};
+
+const ball = { x:0, y:0, vx:0, vy:0, r:24, b:0.96, stretch: 1, squash: 1, ang: 0 };
+const p1 = { x:0, y:0, vx:0, vy:0, ang:0, r:30 };
+const bot = { x:0, y:0, vx:0, vy:0, ang:Math.PI, r:30, targetY: 0 };
+
+function openMenu(id) {
+    document.querySelectorAll('.menu').forEach(m => m.classList.add('hidden'));
+    if(id !== 'none') document.getElementById(id).classList.remove('hidden');
+}
+
+function hostRoom() {
+    let code = Math.floor(1000 + Math.random() * 9000);
+    document.getElementById('room-id').innerText = "#" + code;
+    startGame('MP');
+}
+
+function joinRoom() {
+    let val = document.getElementById('join-code').value;
+    if(val.length === 4) {
+        document.getElementById('room-id').innerText = "#" + val;
+        startGame('MP');
+    }
+}
+
+function startGame(m) {
+    openMenu('none');
+    document.getElementById('hud').classList.remove('hidden');
+    scoreB = 0; scoreR = 0; resetArena();
+    active = true; requestAnimationFrame(loop);
+}
+
+document.getElementById('roll-btn').onclick = () => {
+    if (coins >= 150) {
+        coins -= 150; updateHUD();
+        let items = ["#ffd700", "#ff00ff", "#00ff88", "#ff4400", "#ffffff", "#00ffff"];
+        let count = 0;
+        let rollInt = setInterval(() => {
+            let c = items[Math.floor(Math.random()*items.length)];
+            document.getElementById('roll-window').style.color = c;
+            document.getElementById('roll-window').innerText = "ROLLING...";
+            count++;
+            if(count > 20) { clearInterval(rollInt); pColor = c; goalEffect = c; document.getElementById('roll-window').innerText = "UNLOCKED!"; }
+        }, 50);
+    }
+};
+
+window.onmousemove = e => { mouse.x = e.clientX; mouse.y = e.clientY; };
+window.onkeydown = e => { 
+    keys[e.code] = true; 
+    if(e.code === 'Space' && abilCooldown <= 0 && active) {
+        let d = Math.hypot(ball.x - p1.x, ball.y - p1.y);
+        if(d < 250) {
+            let a = Math.atan2(ball.y-p1.y, ball.x-p1.x);
+            ball.vx = Math.cos(a)*35; ball.vy = Math.sin(a)*35;
+            shocks.push({x: p1.x, y: p1.y, r: 10, a: 1, c: '#0ff'});
+            abilCooldown = 400;
+        }
+    }
+};
+window.onkeyup = e => keys[e.code] = false;
+
+function resetArena() {
+    ball.x = w/2; ball.y = h/2; ball.vx = (Math.random()-0.5)*20; ball.vy = -10;
+    ballTrail = []; p1.x = 300; p1.y = h/2; bot.x = w-300; bot.y = h/2;
+    canScore = true;
+}
+
+function loop() {
+    if (!active) return;
+    if(abilCooldown > 0) abilCooldown--;
+    document.getElementById('abil-text').innerText = abilCooldown <= 0 ? "READY" : Math.ceil(abilCooldown/60)+"S";
+
+    let speed = keys['KeyQ'] ? 0.03 : 0.015;
+    p1.vx += (mouse.x - p1.x) * speed; p1.vy += (mouse.y - p1.y) * speed;
+    if (frameCount % 6 === 0) bot.targetY = ball.y;
+    bot.vx += (ball.x - bot.x) * 0.005; bot.vy += (bot.targetY - bot.y) * 0.005;
+
+    [p1, bot].forEach(o => {
+        o.vx *= 0.9; o.vy *= 0.9; o.x += o.vx; o.y += o.vy;
+        o.x = Math.max(o.r, Math.min(w - o.r, o.x)); o.y = Math.max(o.r, Math.min(h - o.r, o.y));
+        o.ang = Math.atan2(o.vy, o.vx);
+    });
+
+    spiralTimer += 0.8;
+    ball.vy += 0.35; ball.x += ball.vx; ball.y += ball.vy;
+    ball.vx *= 0.996; ball.vy *= 0.996;
+    ball.ang = Math.atan2(ball.vy, ball.vx);
+    ball.stretch = 1 + (Math.hypot(ball.vx, ball.vy) / 60);
+    ball.squash += (1 - ball.squash) * 0.15;
+
+    ballTrail.push({x: ball.x, y: ball.y});
+    if(ballTrail.length > 10) ballTrail.shift();
+
+    // CORNER SHOCKWAVE SYSTEM
+    const cornerSize = 100;
+    if ((ball.x < cornerSize || ball.x > w - cornerSize) && (ball.y < cornerSize || ball.y > h - cornerSize)) {
+        if (Math.hypot(ball.vx, ball.vy) < 2) {
+            shocks.push({x: ball.x, y: ball.y, r: 5, a: 1, c: '#ffaa00'});
+            ball.vx = (ball.x < w/2 ? 1 : -1) * 15;
+            ball.vy = (ball.y < h/2 ? 1 : -1) * 15;
+        }
+    }
+
+    if (ball.y < ball.r || ball.y > h - ball.r) { ball.vy *= -0.85; ball.y = (ball.y < ball.r) ? ball.r : h - ball.r; ball.squash = 0.6; }
+    if (ball.x < ball.r || ball.x > w - ball.r) {
+        if (Math.abs(ball.y - h/2) < 150 && canScore) {
+            if (ball.x < ball.r) scoreR++; else { scoreB++; coins += 50; }
+            triggerGoal();
+        } else { ball.vx *= -0.85; ball.x = (ball.x < ball.r) ? ball.r : w - ball.r; ball.squash = 0.6; }
+    }
+
+    [p1, bot].forEach(o => {
+        if (Math.hypot(ball.x - o.x, ball.y - o.y) < 65) {
+            let a = Math.atan2(ball.y - o.y, ball.x - o.x);
+            ball.vx = Math.cos(a) * 22; ball.vy = Math.sin(a) * 22;
+            ball.squash = 0.4; shocks.push({x: o.x, y: o.y, r: 10, a: 1, c: '#fff'});
+        }
+    });
+
+    if (rocks.length < 3 && Math.random() < 0.005) rocks.push({x: Math.random()*(w-600)+300, y: Math.random()*(h-200)+100, hp: 60, r: 45});
+    rocks.forEach((r, i) => {
+        if (Math.hypot(p1.x - r.x, p1.y - r.y) < 75) {
+            r.hp -= 2.5; spawnP(r.x, r.y, '#ffaa00', 5);
+            if(r.hp <= 0) { rocks.splice(i,1); coins += 80; updateHUD(); }
+        }
+    });
+
+    draw(); frameCount++; requestAnimationFrame(loop);
+}
+
+let frameCount = 0;
+function triggerGoal() {
+    canScore = false; updateHUD();
+    const ann = document.getElementById('announcer');
+    ann.style.opacity = 1; ann.style.color = goalEffect;
+    for (let i = 0; i < 150; i++) spawnP(ball.x, ball.y, goalEffect, 40);
+    setTimeout(() => { ann.style.opacity = 0; resetArena(); }, 1800);
+}
+
+function spawnP(x, y, c, s) { parts.push({x, y, vx:(Math.random()-0.5)*s, vy:(Math.random()-0.5)*s, l:1, c, r:Math.random()*5+2}); }
+
+function draw() {
+    ctx.fillStyle = '#0a0705'; ctx.fillRect(0,0,w,h);
+    
+    // Draw 3D Goals
+    drawGoal(0, h/2, '#00d2ff'); drawGoal(w, h/2, '#ff4444');
+
+    shocks.forEach((s, i) => {
+        ctx.strokeStyle = s.c; ctx.lineWidth = 3; ctx.globalAlpha = s.a;
+        ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, Math.PI*2); ctx.stroke();
+        s.r += 12; s.a -= 0.04; if(s.a <= 0) shocks.splice(i,1);
+    });
+    ctx.globalAlpha = 1;
+
+    parts.forEach((p, i) => {
+        p.x += p.vx; p.y += p.vy; p.l -= 0.02; ctx.globalAlpha = p.l; ctx.fillStyle = p.c;
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI*2); ctx.fill();
+        if(p.l <= 0) parts.splice(i, 1);
+    });
+    ctx.globalAlpha = 1;
+
+    rocks.forEach(r => {
+        let rg = ctx.createRadialGradient(r.x-10, r.y-10, 5, r.x, r.y, 45);
+        rg.addColorStop(0, '#666'); rg.addColorStop(1, '#222');
+        ctx.fillStyle = rg; ctx.beginPath(); ctx.arc(r.x, r.y, 45, 0, Math.PI*2); ctx.fill();
+        ctx.fillStyle = '#ffaa00'; ctx.fillRect(r.x-25, r.y-65, (r.hp/60)*50, 8);
+    });
+
+    [p1, bot].forEach(o => {
+        ctx.save(); ctx.translate(o.x, o.y); ctx.rotate(o.ang);
+        ctx.fillStyle = o===p1 ? pColor : '#ff4444'; ctx.fillRect(-30, -15, 40, 30);
+        ctx.save(); ctx.translate(10, 0);
+        ctx.beginPath(); ctx.moveTo(0,-20); ctx.lineTo(60,0); ctx.lineTo(0,20); ctx.clip();
+        ctx.fillStyle = '#999'; ctx.fill();
+        ctx.strokeStyle = '#222'; ctx.lineWidth = 4;
+        for(let j = -80; j < 80; j += 18) {
+            ctx.beginPath(); let xPos = j + (spiralTimer % 18);
+            ctx.moveTo(xPos, -25); ctx.lineTo(xPos + 18, 25); ctx.stroke();
+        }
+        ctx.restore(); ctx.restore();
+    });
+
+    // Restored Ball Excellence
+    ballTrail.forEach((t, i) => { ctx.globalAlpha = i/15; ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(t.x, t.y, ball.r*(i/10), 0, Math.PI*2); ctx.fill(); });
+    ctx.globalAlpha = 1;
+    ctx.save(); ctx.translate(ball.x, ball.y); ctx.rotate(ball.ang);
+    ctx.scale(ball.stretch * ball.squash, ball.squash / ball.stretch);
+    let bGrad = ctx.createRadialGradient(-8,-8,2,0,0,ball.r);
+    bGrad.addColorStop(0,'#fff'); bGrad.addColorStop(1,'#444');
+    ctx.shadowBlur = 20; ctx.shadowColor = '#fff';
+    ctx.fillStyle = bGrad; ctx.beginPath(); ctx.arc(0,0,ball.r,0,Math.PI*2); ctx.fill();
+    ctx.shadowBlur = 0; ctx.restore();
+}
+
+function drawGoal(x, y, color) {
+    const isL = x === 0; ctx.strokeStyle = color; ctx.lineWidth = 5; ctx.shadowBlur = 15; ctx.shadowColor = color;
+    ctx.strokeRect(isL ? 0 : x-60, y-150, 60, 300);
+    ctx.globalAlpha = 0.2;
+    for(let i=-150; i<150; i+=25) { ctx.beginPath(); ctx.moveTo(isL?0:x, y+i); ctx.lineTo(isL?60:x-60, y+i+15); ctx.stroke(); }
+    ctx.globalAlpha = 1; ctx.shadowBlur = 0;
+}
+
+function updateHUD() { 
+    document.getElementById('coin-val').innerText = Math.floor(coins);
+    document.getElementById('score-val').innerText = scoreB + " - " + scoreR; 
+}
+</script>
+</body>
+</html>
